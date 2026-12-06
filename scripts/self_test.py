@@ -1106,6 +1106,135 @@ def part_b(cfg, ffmpeg):
         return ok, f"filled {n} from {wiki}: {g}; unrelated wiki used={w2}"
     check("cast genders from Fandom (offline fixture)", t_fandom)
 
+    # 6w) review of 2242a00 (2026-12-06)
+    def t_config_public():
+        from ams_common import DEFAULTS, skill_root
+        path = os.path.join(skill_root(), "ams_config.json")
+        with open(path, encoding="utf-8-sig") as fh:
+            raw = fh.read()
+        shipped = json.loads(raw)
+        personal = [w for w in (".gemini", ".exe", "Downloads") if w in raw]
+        dash = shipped.get("dialogue_dash_position", DEFAULTS["dialogue_dash_position"])
+        ok = not personal and dash == DEFAULTS["dialogue_dash_position"]
+        return ok, (f"personal paths: {personal}; dash={dash} (default {DEFAULTS['dialogue_dash_position']}); "
+                    "own settings belong in a file named by AMS_CONFIG")
+    check("shipped ams_config.json is generic", t_config_public,
+          "Keep ams_config.json as in ams_config.example.json; put your own paths in a file named by AMS_CONFIG.")
+
+    def t_fandom_review():
+        import time as _t
+        import metadata_fetcher as mf
+        cats = lambda *n: {"title": "X", "categories": [{"title": "Category:" + c} for c in n]}  # noqa: E731
+        cases = {("People from Queens", "Avengers"): None, ("The Boys members", "Supes"): None,
+                 ("Men in Black agents",): None, ("Heroes", "Avengers"): None,
+                 ("Females", "People from Queens"): "FEMININE", ("Male characters", "Heroes"): "MASCULINE"}
+        old = mf.fandom_api
+        sent = []
+
+        def no_parse(wiki, params, timeout=12):
+            sent.append(params)
+            if params["action"] == "parse":
+                return {"parse": {"wikitext": ""}}
+            if "clcontinue" not in params:  # first answer: one page, the rest of its categories later
+                return {"query": {"pages": [{"title": "Peter Parker", "categories": [{"title": "Category:Spider-People"}]}]},
+                        "continue": {"clcontinue": "1|Males", "continue": "||"}}
+            return {"query": {"pages": [{"title": "Peter Parker", "categories": [{"title": "Category:Males"}]},
+                                        {"title": "MJ", "categories": [{"title": "Category:Females"}]}]}}
+        calls = []
+
+        def slow(wiki, params, timeout=12):
+            calls.append(timeout)
+            _t.sleep(0.25)
+            raise OSError("timed out")
+        mf.fandom_api = no_parse
+        try:
+            got = {k: mf.fandom_gender("w", cats(*k)) for k in cases}
+            wrong = {k: g for k, g in got.items() if g != cases[k]}
+            sent.clear()
+            pages = mf.fandom_pages("w", ["Peter Parker", "MJ"])
+            cont = (mf.fandom_gender("w", pages.get("Peter Parker", {})) == "MASCULINE"
+                    and mf.fandom_gender("w", pages.get("MJ", {})) == "FEMININE"
+                    and "Category:Females" in sent[0].get("clcategories", ""))
+            mf.fandom_api = slow
+            t0 = _t.monotonic()
+            res = {"characters": [{"name": f"Person {i}", "gender": "UNKNOWN"} for i in range(30)]}
+            n, w = mf.fill_from_fandom(res, "The Long Show Title", budget=0.6)
+            took = _t.monotonic() - t0
+        finally:
+            mf.fandom_api = old
+        ok = not wrong and cont and n == 0 and w is None and took < 0.9 and all(t <= 0.6 for t in calls)
+        return ok, (f"word-in-name categories wrong: {wrong}; continue followed + clcategories: {cont}; "
+                    f"budget 0.6 s -> {took:.2f} s, {len(calls)} call(s)")
+    check("Fandom: whole gender categories, continue, time budget", t_fandom_review)
+
+    def t_out_ext():
+        import contextlib
+        import io
+        import types
+        from ams_run import fix_out_ext
+        got = {}
+        for s, o in (("e.en.vtt", "e.ar.srt"), ("e.en.ass", "e.ar.srt"), ("e.en.srt", "e.ar.vtt"),
+                     ("e.en.ssa", "e.ar.ass"), ("e.en.srt", "e.ar.srt"), ("e.en.ass", "e.ar.ssa")):
+            a = types.SimpleNamespace(source=s, out=o)
+            with contextlib.redirect_stderr(io.StringIO()):
+                fix_out_ext(a)
+            got[f"{s}>{o}"] = a.out
+        want = {"e.en.vtt>e.ar.srt": "e.ar.vtt", "e.en.ass>e.ar.srt": "e.ar.ass", "e.en.srt>e.ar.vtt": "e.ar.srt",
+                "e.en.ssa>e.ar.ass": "e.ar.ass", "e.en.srt>e.ar.srt": "e.ar.srt", "e.en.ass>e.ar.ssa": "e.ar.ssa"}
+        bad = {k: v for k, v in got.items() if want[k] != v}
+        return not bad, f"wrong: {bad}" if bad else f"{len(got)} source/output pairs keep the source's format"
+    check("output extension follows the source format (vtt too)", t_out_ext)
+
+    def t_notes_review():
+        import wire_packer as wp
+        from ams_run import notes_summary
+        src = write(p("nr.en.srt"), srt([(1, 3, "Remember Sokovia?"), (3.5, 5, "Sure.")]))
+        out = p("wnr")
+        wp.pack_file(src, out, 17.0, 3.5, 0.1, None, 150, False, False)
+        write(os.path.join(out, "batches", "batch_001.ar.txt"), "[1] أتذكر سوكوفيا؟\n[2] طبعاً\n")
+        long_note = "ملاحظة طويلة جداً " * 8
+        write(os.path.join(out, "notes.txt"), "1 | سوكوفيا: دمّرها ألترون في Age of Ultron.\n"
+              f"2 | {long_note}\n77 | رقم لا يوجد\n")
+        res = wp.finish(out, p("nr.ar.srt"), False, cfg)
+        tn = res.get("translator_notes") or {}
+        txt = open(tn.get("file", ""), encoding="utf-8-sig").read() if tn.get("file") else ""
+        summ = notes_summary(tn) if tn else {}
+        anchored = "Age of Ultron.‏" in txt and "{\\an8}‏" in txt
+        shortened = all(len(ln.replace("‏", "").replace("{\\an8}", "")) <= wp.NOTE_MAX_CHARS
+                        for ln in txt.splitlines() if ln.startswith("{")) and "…" in txt
+        ok = anchored and shortened and summ.get("unknown_ids") == [77] and summ.get("shortened_ids") == [2] \
+            and wp.NOTE_MAX_CHARS == 60
+        return ok, f"RLM after the end of a mixed note={anchored}; <=60 chars={shortened}; report={summ}"
+    check("translator notes: RTL anchoring, 60-char limit, unknown ids shown", t_notes_review)
+
+    def t_resync_cache():
+        import ams_common as ac
+        en1 = [(i * 4.0, i * 4.0 + 3, f"Line number {i} here.") for i in range(40)]
+        en2 = [(20 + i * 5.7 + (i % 3), 20 + i * 5.7 + (i % 3) + 2, f"Line number {i} here.") for i in range(40)]
+        es = [((i * 7.3) % 150 + 500, (i * 7.3) % 150 + 502, f"Línea número {i} aquí, gracias.") for i in range(40)]
+        p1, p2, hp = write(p("rc.en1.srt"), srt(en1)), write(p("rc.en2.srt"), srt(en2)), write(p("rc.es.srt"), srt(es))
+        count = p("rc_calls.txt")
+        tool = write(p("fake_alass_rc.py"), "import sys,re\nR=r'\\d+:\\d+:\\d+,\\d+ --> \\d+:\\d+:\\d+,\\d+'\n"
+                     f"open({count!r},'a').write('x')\n"
+                     "ref=open(sys.argv[1],encoding='utf-8-sig').read()\noth=open(sys.argv[2],encoding='utf-8-sig').read()\n"
+                     "it=iter(re.findall(R,ref))\nopen(sys.argv[3],'w',encoding='utf-8').write(re.sub(R,lambda m: next(it),oth))\n")
+        ac.ALASS_CMD = [sys.executable, tool]
+        try:
+            first, _ = ac.resync_helper(p1, hp, cfg)
+            t0 = os.path.getmtime(first)
+            os.utime(hp, (t0 - 20, t0 - 20))
+            os.utime(first, (t0 - 10, t0 - 10))
+            os.utime(p2, (t0, t0))  # another English release chosen after the helper was re-timed
+            second, note = ac.resync_helper(p2, hp, cfg)
+            fits = ac.align_to([c for c in ac.parse_subtitle(p2, cfg) if c["text"]],
+                               [c for c in ac.parse_subtitle(second, cfg) if c["text"]])[1]["usable"]
+        finally:
+            ac.ALASS_CMD = None
+        runs = len(open(count).read()) if os.path.exists(count) else 0
+        ok = first.endswith(".alass.srt") and second.endswith(".alass.srt") and runs == 2 and fits
+        return ok, f"alass runs={runs} (cache older than the new English is not reused); {note}; fits new English={fits}"
+    check("re-timed helper cache follows the English file", t_resync_cache)
+
     # 6x) gender / number / grammar false alarms and misses found in review (2026-12)
     def t_gender_review_fixes():
         from gender_number_checks import AR_2_FEM, ar_plain, has_ar_2_dual, has_ar_2_fem_imp, lost_dual
