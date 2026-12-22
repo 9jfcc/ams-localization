@@ -53,6 +53,7 @@ from ams_common import (  # noqa: E402
 from ams_common import QA_ORACLE_LANGS, detect_lang, oracle_groups  # noqa: E402
 from gender_number_checks import lost_dual, oracle_mismatch_multi  # noqa: E402
 from grammar_checks import grammar_issues  # noqa: E402
+from verb_forms import foreign_letters, form_issues  # noqa: E402
 import genre_packs  # noqa: E402
 
 try:
@@ -121,11 +122,16 @@ DIALECT = {
 }
 DIALECT_PHRASES = ["هيا عاد", "يلا عاد", "يا عم", "خلاص بقى", "يا جماعة الخير", "ولا يهمك"]
 TRANSLATIONESE = [
-    (re.compile(r"(?:^|\s)(?:قام|قامت|قاموا|قمت|قمنا|يقوم|تقوم|يقومون|سأقوم|سنقوم)\s+ب"), "قام بـ"),
+    (re.compile(r"(?:^|\s)(?:قام|قامت|قاموا|قمت|قمنا|يقوم|تقوم|يقومون|ساقوم|سنقوم)\s+ب"), "قام بـ"),
     (re.compile(r"(?:^|\s)(?:تم|يتم|سيتم|تمت)\s+[ء-ي]"), "تم + مصدر"),
     (re.compile(r"هيا يا رجل"), "هيا يا رجل (Come on, man)"),
     (re.compile(r"(?:^|\s)اوه يا (?:رجل|فتى)"), "اوه يا رجل"),
     (re.compile(r"انه من المستحيل"), "إنه من المستحيل ← يستحيل"),
+    # only after a noun with ال: «أمر خاص بي» (private to me) is right
+    (re.compile(r"(?:^|[^ء-ي])[وفبك]?(?:ال|لل)[ء-ي]+\s+(?:ال|لل)خاص(?:ة|ين|ون|ان|تين|تان|ات)?\s+"
+                r"ب(?:ي|ك|كم|كما|كن|ه|ها|هم|هما|هن|نا)(?![ء-ي])"), "الخاص بك ← ضمير متصل: سيارتك، هاتفي"),
+    # «بشكل عام / خاص / ما» are idioms
+    (re.compile(r"(?:^|[^ء-ي])بشكل\s+(?!(?:عام|خاص|ما|او)(?![ء-ي]))[ء-ي]"), "بشكل + صفة ← أفضل، بسرعة، دائماً"),
 ]
 LATIN_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'\-]{2,}")
 END_NEUTRAL_RE = re.compile(r"[!؟?.,،؛:…\-–—\"»)\]}♪]$")
@@ -319,7 +325,8 @@ def lint_arabic(ar_path, src_path=None, glossary_path=None, cfg=None, review_csv
             "latin_punct", "unanchored_punct", "dangling_break", "dialect", "translationese", "user_pref", "latin_leftover", "source_credit",
             "negation_mismatch", "lost_question", "oracle_gender", "oracle_number", "lost_dual", "glossary_missing", "glossary_forbidden", "term_wrong", "grammar_demonstrative",
             "grammar_pronoun_number", "grammar_verb_noun", "grammar_dual_predicate", "grammar_fronted_subject",
-            "grammar_imperative", "grammar_dual_plural", "tag_language", "spelling_triple",
+            "grammar_imperative", "grammar_dual_plural", "grammar_mood", "grammar_command", "grammar_pair", "grammar_dual_you",
+            "foreign_letters", "tag_language", "spelling_triple",
             "name_variant", "char_gender", "addressee_switch", "no_source_match"]
     stats = {"total_cues": len(ar_cues), "dialogue_cues": sum(1 for c in ar_cues if not c["is_sign"]),
              "sign_cues": sum(1 for c in ar_cues if c["is_sign"]), **{k: 0 for k in keys}}
@@ -340,7 +347,14 @@ def lint_arabic(ar_path, src_path=None, glossary_path=None, cfg=None, review_csv
         plain_lines = [l for l in plain_lines if l]
         full = " ".join(plain_lines)
         full_n = normalize_ar(full)
+        # letters of a helper line or of the source (~RU: ~UK: ~JA:) left in the Arabic
+        stray = foreign_letters(" ".join(h["text"] for h in hits), full, keep_source=cue["is_sign"])
+        if stray:
+            flag("foreign_letters", f"ForeignLetters({stray[:20]}: اكتبها بالعربية)")
         if not re_arabic(full):
+            if stray:
+                flagged.append(row(cue, hits, lines, reasons))
+                continue
             if not cue["is_sign"] and LATIN_WORD_RE.search(full):
                 if is_credit_line(full):
                     flag("source_credit", "SourceCredit(سطر حقوق ملف المصدر: احذفه أو ضع حقوقك العربية)")
@@ -454,7 +468,13 @@ def lint_arabic(ar_path, src_path=None, glossary_path=None, cfg=None, review_csv
                                            context=ctx if en_src else "",
                                            check_singular_vs_dual=cfg.get("oracle_check_singular_vs_dual", True)):
                 flag("oracle_number" if r.startswith("OracleNumber") else "oracle_gender", r)
-        for gkey, why in grammar_issues(full_n, src_txt or "", full):
+        grammar = grammar_issues(full_n, src_txt or "", full)
+        if not cfg.get("allow_dialect") and not cue["is_sign"]:  # Modern Standard Arabic only
+            have = {k for k, _ in grammar}
+            exchange = sum(1 for l in lines if is_speaker_line(l)) >= 2
+            grammar += [(k, w) for k, w in form_issues(full, src_txt or "", exchange)
+                        if not (k == "grammar_command" and "grammar_imperative" in have)]
+        for gkey, why in grammar:
             flag(gkey, why)
         if src_txt:
             src_window = " ".join(h["text"] for m in matches[max(0, ci - 3):min(len(matches), ci + 4)] for h in m)

@@ -6,6 +6,7 @@
   "scene_gap": 3.5,
   "fold_gap": 0.1,
   "match_tolerance": 0.4,
+  "drop_needless_laqad": true,
   "allow_dialect": false,
   "latin_allow": [
     "OK",

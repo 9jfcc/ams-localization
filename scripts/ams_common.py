@@ -23,6 +23,7 @@ DEFAULTS = {
     "scene_gap": 3.5,       # silence (s) that starts a new scene in wire_packer
     "fold_gap": 0.1,        # max gap (s) between frames of one animated .ass sign
     "match_tolerance": 0.4, # time tolerance (s) for source<->target matching
+    "drop_needless_laqad": True,  # «لقد وصلت» -> «وصلت» when the file is written (never with a translator's style)
     "allow_dialect": False, # True = do not flag colloquial words
     "latin_allow": [],      # Latin words allowed in Arabic output (e.g. "OK", "CEO")
     # Style names treated as signs/typesetting (CPS/CPL skipped). "Top" alone is NOT here:
@@ -445,11 +446,28 @@ CREDIT_RE = re.compile(
     r"|^\s*(?=[A-Za-z0-9_]*[A-Za-z])(?=[A-Za-z0-9_]*[0-9_])[A-Za-z0-9_]{5,}\s*$"  # a bare handle: Q8AKIRA, n17t01
     r"|^\s*@\w{3,}\s*$)",
     re.M)
+# Seen in real files (SubSyncer's ad checks): download-site banners, «Persian translation: X», «Fixed & Synced by X»
+SITE_AD_RE = re.compile(r"(?i)\b(?:moviesmod|msmovies\w*|bird-hd|1xbet|official movie downloading site|"
+                        r"advertise your product|become a? ?vip member|osdb\.link)\b")
+EN_CREDIT_RE = re.compile(
+    # a language, then a name of up to three words: not «Rough translation: Get out»
+    r"^[\W_]*(?i:english|arabic|persian|farsi|turkish|french|spanish|german|italian|portuguese|russian|hindi|urdu|"
+    r"indonesian|malay|dutch|greek|hebrew|polish|korean|japanese|chinese) (?i:subtitle )?(?i:translation)\s*:\s*"
+    rf"{_CREDIT_NAME}(?:\s+{_CREDIT_NAME}){{0,2}}\W*$"
+    rf"|^[\W_]*(?i:fixed|edited|improved|encoded|ripped|uploaded)\s*(?i:&|and|,)\s*(?i:{_CREDIT_KW})\s+(?i:by)\s+\S")
+# Arabic credits: a heading and a colon («ترجمة وتعديل: فلان»), or right-to-left typing («فلان :ترجمة»).
+# Not «المترجم: اه» (an interpreter speaking) nor «هل يمكنك الترجمة؟».
+_AR_WORK = r"(?:ال)?(?:ترجم[ةه]|تعريب|تعديل|توقيت|مزامن[ةه]|تدقيق|تنقيح)"
+AR_CREDIT_RE = re.compile(
+    rf"^[\W_]*{_AR_WORK}(?:\s*(?:[&+/]|و)?\s*{_AR_WORK}){{0,3}}\s*:\s*\S"
+    rf"|\S\s*:\s*{_AR_WORK}(?:\s*(?:[&+/]|و)?\s*{_AR_WORK}){{0,3}}\W*$"
+    r"|^[\W_]*تمت? (?:الترجمة|ترجمته|مزامنته|المزامنة)\s+(?:و\S+\s+)?(?:بواسطة|من قبل)\s+\S")
 
 
 def is_credit_line(text):
     t = re.sub(r"<[^>]+>|\{[^}]*\}", "", text or "").strip()
-    return bool(t) and len(t) <= 80 and bool(CREDIT_RE.search(t))
+    return bool(t) and len(t) <= 80 and any(
+        rx.search(t) for rx in (CREDIT_RE, SITE_AD_RE, EN_CREDIT_RE, AR_CREDIT_RE))
 
 
 def _coarse_offset(ref, other, lo, hi, bucket=1.0):
