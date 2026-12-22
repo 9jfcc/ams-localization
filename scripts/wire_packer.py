@@ -44,7 +44,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ams_common import ASS_DIALOGUE_RE, TIME_RE, is_sign_style, load_config, read_text, to_sec  # noqa: E402
 from ams_common import anchor_rtl as anchor_rtl_common  # noqa: E402
-from ams_common import auto_wrap, is_credit_line  # noqa: E402
+from ams_common import auto_wrap, detect_lang, is_credit_line  # noqa: E402
+from verb_forms import drop_laqad  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -420,6 +421,7 @@ def style_overrides(state, cfg):
     for k in ("dialogue_dash_position", "allow_dialect", "numerals"):
         if k in o:
             cfg[k] = o[k]
+    cfg["drop_needless_laqad"] = False  # a human translator's own wording is kept
     return cfg
 
 
@@ -880,13 +882,20 @@ def unpack_file(wire_translated_path, wire_map_path, out_sub_path, force=False, 
                            for p in re.split(r"(\{[^}]*\}|<[^>]*>)", text))
         return anchor_rtl_common(text, dash_pos)
 
-    wrapped = [0]
+    wrapped, laqad = [0], [0]
+    # English source only: the test for a stressed fact («I did tell you») reads English
+    fix_laqad = cfg.get("drop_needless_laqad", True) and not cfg.get("allow_dialect") and \
+        detect_lang(" ".join(c.get("clean_key") or "" for c in cues[:600])) == "en"
     max_cpl = int(cfg.get("max_cpl", 40))
     style_sign = {}
 
     def text_for(c):
         wid = c.get("wire_id") or c.get("folded_into")
         tr = c["tokenized"] if (wid in bad_ids or wid not in trans_by_id) else trans_by_id[wid]
+        if fix_laqad and "لقد" in tr:
+            shorter = drop_laqad(c["clean_key"], tr)
+            laqad[0] += shorter != tr
+            tr = shorter
         body = restore_tags(tr, c["tags"])
         # Break long lines automatically (two balanced lines, never after a preposition):
         # the model no longer spends a fix round on CPL / DanglingBreak. Signs keep their layout.
@@ -966,7 +975,7 @@ def unpack_file(wire_translated_path, wire_map_path, out_sub_path, force=False, 
     with open(out_sub_path, "w", encoding="utf-8" if ext == ".vtt" else "utf-8-sig") as f:
         f.write(content)
     res = {"written": True, "output": out_sub_path, "translated_mapped": len(trans_by_id),
-           "auto_wrapped": wrapped[0]}
+           "auto_wrapped": wrapped[0], **({"laqad_dropped": laqad[0]} if laqad[0] else {})}
     if ext in (".ass", ".ssa"):
         res["fonts"] = font_report
         if font_report["inline_latin_fn_lines"]:

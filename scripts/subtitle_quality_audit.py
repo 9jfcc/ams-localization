@@ -27,11 +27,22 @@ try:
 except Exception:
     pass
 
-BANNED_MTL_PATTERNS = [
-    r"opensubtitles", r"osdb\.link", r"google\s*translate", r"machine\s*translated",
-    r"ai[\s-]*translated", r"translated\s*by\s*ai", r"chatgpt", r"deepl",
-    r"subtitles\s*by\s*www\.", r"advertise\s*your\s*product", r"become\s*vip",
+# The file itself says a machine wrote it
+MTL_PATTERNS = [
+    r"google\s*translate", r"\bmachine[\s-]*translat(?:ed|ion)", r"\bai[\s-]*translat(?:ed|ion)",
+    r"translated\s*(?:by|with|using)\s*(?:ai|google|deepl|chatgpt|gemini)\b", r"\bchatgpt\b", r"\bdeepl\b",
 ]
+# Site banners: found in good files too, and dropped in translation anyway, so they cost little
+AD_PATTERNS = [
+    r"opensubtitles", r"osdb\.link", r"subtitles\s*by\s*www\.", r"advertise\s*your\s*product", r"become\s*(?:a\s*)?vip",
+]
+# Damage and typing marks of an unedited file (weights from SubSyncer's src/ai/source-quality.ts)
+OCR_WORD = re.compile(r"\b[a-z]+I+[a-z]*\b|\b[A-Z]I[a-z]{3,}\b|\b[a-z]{1,15}[01][a-z]{1,15}\b|"
+                      r"(?:^|\s)\|(?:\s|'|$)|\b\w+\|\w*")                        # «wiII», «AIways», «l0ve»
+FLAT_QUESTION = re.compile(                                                       # «Why do they look at us.»
+    r"(?i)^(?:(?:what|why|who|where|when|how) (?:is|are|was|were|do|does|did|can|could|would|will) "
+    r"(?:i|you|he|she|it|we|they|that|this)|(?:is|isn't|are|aren't|was|wasn't|were|did|didn't|does|doesn't) "
+    r"(?:i|you|he|she|it|we|they|that|this)|do (?:i|you|we|they))\b[^.?!…]{0,200}\.$")
 
 
 # ---- language quality (English source): broken machine translation and raw AI transcription.
@@ -50,8 +61,9 @@ BROKEN_EN = [
     r"^To\s+(?!be continued)[a-z]+\b[^?!]*\.$",                                         # «To check our situation.»
 ]
 WHISPER_HALLUCINATIONS = re.compile(
+    # not a site address, «Transcript by …» or ♪♪♪: people's own files carry those (www.addic7ed.com)
     r"(?i)thanks? for watching|please (?:like|subscribe)|subscribe to|subtitles by the amara|"
-    r"transcribed by|transcript by|www\.\w+\.(?:com|org)|♪\s*♪\s*♪")
+    r"transcribed by (?:https?://otter|otter|whisper|ai\b)")
 EN_WORD = re.compile(r"(?i)\b(?:the|you|and|is|to|what|that|it|i)\b")
 
 
@@ -67,6 +79,23 @@ def language_quality(cues):
     halluc = sum(1 for t in texts if WHISPER_HALLUCINATIONS.search(t))
     n = len(texts)
     penalty, issues = 0, []
+    plain = [re.sub(r"<[^>]*>|\{[^}]*\}", "", t).replace("’", "'") for t in texts]
+    base = max(n, 100)  # one or two hits are typos anyone makes
+    letters = [t for t in plain if re.search(r"[A-Za-z]{2}", t)]
+    caps = len(letters) >= 30 and sum(1 for t in letters if t == t.upper()) > 0.8 * len(letters)
+    ocr = [] if caps else [t for t in plain if OCR_WORD.search(t)]
+    lost = min(40, round(400 * len(ocr) / base))
+    if lost >= 4:
+        penalty += lost
+        issues.append(f"OCR damage in {len(ocr)} lines (I for l, 0 for o), e.g. «{ocr[0][:60]}»")
+    flat = [t for t in plain for s in re.split(r"(?<=[.!?…])\s+", t.strip()) if FLAT_QUESTION.match(s.lstrip("-–—\" "))]
+    lost = min(15, round(400 * len(flat) / base))
+    if lost >= 4:
+        penalty += lost
+        issues.append(f"{len(flat)} questions end in a full stop, e.g. «{flat[0][:60]}»: mark them «؟»")
+    if caps:
+        penalty += 20
+        issues.append("Written in CAPITALS: names cannot be told from words")
     rate = len(broken) / n
     if rate > 0.05:
         penalty += 50
@@ -123,10 +152,12 @@ def audit_file(path):
     high_cps = 0
     ocr_suspect = 0
     mtl_hits = 0
+    ad_hits = 0
     sdh_lines = 0
     prev_end = -1.0
 
-    mtl_re = re.compile("|".join(BANNED_MTL_PATTERNS), re.IGNORECASE)
+    mtl_re = re.compile("|".join(MTL_PATTERNS), re.IGNORECASE)
+    ad_re = re.compile("|".join(AD_PATTERNS), re.IGNORECASE)
     ocr_re = re.compile(r"[|]{2,}|[_]{3,}|[^\w\s.,!?'\"():;\-؟،؛%$€£¥&/+@#\u0600-\u06FF\u00C0-\u024F\u3040-\u30FF\u4E00-\u9FFF♪♫…—–«»“”‘’\[\]*~]{3,}")
     sdh_re = re.compile(r"^[\[\(].*[\]\)]$")
 
@@ -144,6 +175,8 @@ def audit_file(path):
             ocr_suspect += 1
         if mtl_re.search(clean):
             mtl_hits += 1
+        elif ad_re.search(clean):
+            ad_hits += 1
         if sdh_re.match(clean):
             sdh_lines += 1
 
@@ -163,7 +196,10 @@ def audit_file(path):
         issues.append(f"Suspected OCR/garbage symbols in {ocr_suspect} cues")
     if mtl_hits > 0:
         score -= 30
-        issues.append(f"Watermark/Machine-Translation markers found ({mtl_hits} cues)")
+        issues.append(f"Machine-translation markers found ({mtl_hits} cues)")
+    if ad_hits > 0:
+        score -= min(10, 2 * ad_hits)
+        issues.append(f"Site advertising in {ad_hits} cues: leave those lines empty")
     if duration_span_min > 20 and total_cues < 120:
         score -= 25
         issues.append(f"Suspiciously few cues ({total_cues}) for {duration_span_min:.1f} min span")
@@ -185,7 +221,7 @@ def audit_file(path):
         "overlaps": overlaps,
         "high_cps_cues": high_cps,
         "ocr_suspect_cues": ocr_suspect,
-        "mtl_or_ad_hits": mtl_hits,
+        "mtl_or_ad_hits": mtl_hits + ad_hits,
         **lang_stats,
         "score": score,
         "verdict": verdict,

@@ -1169,6 +1169,91 @@ def part_b(cfg, ffmpeg):
         return not bad, f"wrong: {bad}" if bad else f"{len(silent)} traps silent, {len(caught)} errors caught, مؤنث=F"
     check("grammar + cast gender review fixes", t_grammar_char_review_fixes)
 
+    # 6c) checks brought from SubSyncer (2026-12): verb after أن/لن/لم, commands, body pairs, «you two»
+    def t_verb_forms():
+        from verb_forms import form_issues
+        caught = [("يضايقني أن تستخفين بي", "", "تستخفي»"), ("لم يذهبون إلى المدرسة", "", "يذهبوا»"),
+                  ("اختبئي كي لا يرونك", "", "يروك»"), ("يمكنك أن تبقين هنا", "", "تبقي»"),
+                  ("السور لم ينهار منذ مئة عام", "", "ينهر»"), ("لم يبقى شيء", "", "يبق»"), ("لم أرى شيئاً", "", "أر»"),
+                  ("ألم يعود بعد؟", "Hasn't he come back yet?", "يعد»"), ("انجيا!", "Survive!", "انجوا"),
+                  ("اذهبان من هنا", "", "اذهبا"), ("كانت أذناك حمراء", "", "حمراوين"), ("يداك باردة", "", "باردتان"),
+                  ("أنتم الاثنان، اسمعا", "You two, listen", "المثنى"), ("شكراً لكم", "Thank you both.", "المثنى"),
+                  ("عندما تقعون في مشكلة، ساعدا بعضكما", "Help each other out.", "وحّد العدد")]
+        silent = [("أريد أن يكون هنا", ""), ("أعتقد أن تمارين اليوم صعبة", ""), ("النساء لن ينجون", ""),
+                  ("أعرف أن تسعين منهم ماتوا", ""), ("أعلم أنّ تاجرين وصلا", ""), ("لن تفعلي ذلك", ""),
+                  ("لم يحاول أحد", ""), ("لم يغير رأيه", ""), ("لم يقتلاه", ""), ("لم تعطي شيئاً", ""), ("لم ترجعى", ""),
+                  ("لم يهجرنى أحد", ""), ("لم أراكي", ""), ("لم يكون صداقات", "He never made friends."),
+                  ("لم تبكين؟", "Why are you crying?"), ("ألم تشعرين به كل يوم", "A pain you feel every day"),
+                  ("ابقيا على قيد الحياة", ""), ("البقعة على يديك حمراء", ""), ("السلام عليكم أنتما", "Peace be upon you two"),
+                  ("أنتم جبناء وكاذبون", "You're both a coward and a liar"), ("كما تعلمون", "As you know"),
+                  ("أعتقد أن تايسون قتله", "I think Tyson killed him.")]
+        bad = [f"missed {a}" for a, s, w in caught if w not in " ".join(x for _k, x in form_issues(a, s))]
+        bad += [f"false alarm {a}: {form_issues(a, s)}" for a, s in silent if form_issues(a, s)]
+        if form_issues("- أنتما! - أنتم!", "- You two! - You!", exchange=True):
+            bad.append("two speakers read as one")
+        return not bad, f"wrong: {bad}" if bad else f"{len(caught)} errors caught, {len(silent) + 1} traps silent"
+    check("verb forms and dual (from SubSyncer)", t_verb_forms)
+
+    # 6d) لقد dropped only where the verb cannot be read as an order; whole path pack -> finish
+    def t_laqad():
+        import wire_packer as wp
+        from verb_forms import drop_laqad
+        cases = [("You arrived!", "لقد وصلت!", "وصلت!"), ("No, I added it.", "لا، لقد أضفتُه", "لا، أضفتُه"),
+                 ("No, I added blood.", "لا، لقد أضفت دماء", "لا، أضفت دماء"), ("I told you.", "لقد أخبرتكَ", "أخبرتكَ"),
+                 ("They left.", "لقد غادروا", "لقد غادروا"), ("He turned.", "لقد التفت", "لقد التفت"),
+                 ("I did tell you.", "لقد أخبرتك", "لقد أخبرتك"), ("I heard that.", "ولقد سمعت ذلك", "ولقد سمعت ذلك")]
+        bad = [f"{a} -> {drop_laqad(s, a)}" for s, a, w in cases if drop_laqad(s, a) != w]
+        src = write(p("lq.en.srt"), srt([(1, 3, "<i>You arrived</i> at last, my friend."), (4, 6, "I did tell you that.")]))
+        out = p("lq")
+        wp.pack_file(src, out, 17.0, 3.5, 0.1, None, 150, False, False)
+        write(os.path.join(out, "batches", "batch_001.ar.txt"), "[1] ⟪1⟫لقد وصلت⟪2⟫ أخيراً\n[2] لقد أخبرتك بذلك\n")
+        for on, want in ((True, 1), (False, 2)):
+            r = wp.finish(out, p("lq.ar.srt"), False, dict(qcfg, drop_needless_laqad=on))
+            got = open(p("lq.ar.srt"), encoding="utf-8-sig").read().count("لقد")
+            if got != want or r.get("laqad_dropped", 0) != 2 - want:
+                bad.append(f"finish on={on}: {got} لقد left, report {r.get('laqad_dropped')}")
+        return not bad, f"wrong: {bad}" if bad else f"{len(cases)} lines ok; finish drops it, the config switch keeps it"
+    check("needless لقد", t_laqad)
+
+    # 6e) letters of a helper language, untranslated Japanese, «الخاص بك», «بشكل», «سأقوم بـ»
+    def t_letters_phrases():
+        from arabic_post_qa import TRANSLATIONESE, lint_arabic
+        from ams_common import normalize_ar
+        s = write(p("fl.en.srt"), srt([(1, 3, "Everything is fine."), (4, 6, "The sign says 出口."), (7, 9, "Go home."),
+                                       (10, 12, "Hello, my friend.")]))
+        a = write(p("fl.ar.srt"), srt([(1, 3, "كل شيء хорошо"), (4, 6, "اللافتة تقول 出口"), (7, 9, "家に帰れ"),
+                                       (10, 12, "مرحباً يا صديقي ♪")]))
+        r = lint_arabic(a, s, None, qcfg, None, none_prefs)
+        ids = sorted(int(x["id"]) for x in r["sample_flagged"] if "ForeignLetters" in x["reasons"])
+        bad = [] if ids == [1, 3] else [f"foreign letters {ids} (want [1, 3])"]
+        hit = lambda x: any(rx.search(normalize_ar(x)) for rx, _ in TRANSLATIONESE)  # noqa: E731
+        bad += [f"missed {x}" for x in ("جهاز الرد الآلي الخاص بك", "بالسيارة الخاصة بي", "يعمل بشكل أفضل",
+                                        "سأقوم بالبحث") if not hit(x)]
+        bad += [f"false alarm {x}" for x in ("هذا أمر خاص بي", "بشكل عام، نعم", "بشكل ما", "من أجل كلبي") if hit(x)]
+        return not bad, f"wrong: {bad}" if bad else "helper letters and Japanese left over caught, quoted sign kept, 4 phrases caught"
+    check("letters of another alphabet / translated phrasing", t_letters_phrases)
+
+    # 6f) credits and site banners; what lowers a source's score
+    def t_credits_audit():
+        from ams_common import is_credit_line
+        from subtitle_quality_audit import audit_file
+        yes = ["Fixed & Synced by bozxphd. Enjoy The Flick", "::. Persian translation: Morteza Raki .::",
+               "Acesse e apoie MoviesMod.lol", "ترجمة وتعريب: AHY78", "تعديل التوقيت: سامي", "بيوري - CAPA :ترجمة",
+               "تمت الترجمة بواسطة أحمد"]
+        no = ["Rough translation: Get out", "المترجم: اه ،", "هل يمكنك الترجمة؟", "تمّ الضبط", "Fixed and ready to go."]
+        bad = [f"missed {x}" for x in yes if not is_credit_line(x)] + [f"false alarm {x}" for x in no if is_credit_line(x)]
+        talk = ["Where were you last night?", "I'm not going back there.", "Be ready at six.", "Okay, let's go."] * 30
+        times = lambda xs: srt([(i * 4 + 1, i * 4 + 3, x) for i, x in enumerate(xs)])  # noqa: E731
+        score = lambda n, xs: audit_file(write(p(n), times(xs)))["score"]  # noqa: E731
+        got = {"clean": score("a1.srt", talk),
+               "credits": score("a2.srt", ["Synced by Ann\nwww.addic7ed.com", "♪♪♪"] + talk + ["www.OpenSubtitles.org"]),
+               "ocr": score("a3.srt", ["I'II return aII of it", "He wiII AIways come"] * 6 + talk),
+               "machine": score("a4.srt", ["Translated by Google"] + talk)}
+        if not (got["clean"] == 100 and got["credits"] >= 95 and got["ocr"] < 80 and got["machine"] <= 70):
+            bad.append(f"scores {got}")
+        return not bad, f"wrong: {bad}" if bad else f"credits ok; scores {got}"
+    check("credits, site banners, source score", t_credits_audit)
+
     # 7) contact sheet (needs ffmpeg + libass)
     if ffmpeg:
         def t_sheet():
