@@ -40,3 +40,9 @@ All additions run in Python and add no model pass.
 - Check an installation with: python scripts/selftest81.py
 - Not added: an automatic second review. Measured on 102 episodes, a cheap filter for gender marks found only 29% of gender corrections, and a full review doubles usage.
 - Unused engines 73 to 80 were removed.
+
+## Optional utilities (from v1)
+- `python scripts/ams_subtitle_fetcher.py --query "<Title>" --video <Video> [--season N --episode N] --download-top 2 --with-oracle` — fetches subtitles from SubDL/SubSource (requires `SUBDL_API_KEY` / `SUBSOURCE_API_KEY`).
+- `python scripts/metadata_fetcher.py "<Title>" --year <Year>` — fetches character lists and genders from TMDB (`TMDB_API_KEY` / `TMDB_BEARER_TOKEN`) or AniList (no key needed).
+- `python scripts/ams_sync.py <Video> <Sub.srt> [--oracle <Ref.srt>]` — pre-translation sync gate using `lapse`, `ffsubsync`, `alass`, or `AutoSubSync`.
+- Copy `ams_config.example.json` to `ams_config.json` to configure tool paths and `api_keys_file`. Keep API keys outside the skill folder (template: `api_keys.example.json`, default path `~/.ams/api_keys.json`) or in environment variables.
