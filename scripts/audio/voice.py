@@ -88,6 +88,16 @@ def analyze(video,src,mode,track):
     choices=[c for c in cues if (SELF.search(c['text']) or DASH.search(c['text'])) and c['end']-c['start']>=.55]
     times={}
     if not choices:raise ValueError('No eligible dialogue')
+    missing=[]
+    if not Path(b.W2V_DIR).is_dir():missing.append('wav2vec2-age-gender')
+    if not SECOND.is_dir():missing.append('common-voice-gender-detection')
+    if mode=='turns' and not Path(b.DIAR_CONFIG).is_file():missing.append('pyannote-speaker-diarization-3.1/config_local.yaml')
+    if missing:
+        raise FileNotFoundError(
+            f"Voice models missing in {b.MODELS}: {', '.join(missing)}. "
+            "Download the 3 local models (~3.75 GB total) and set AMS_MODELS_DIR to their folder, "
+            "or run Lite mode without --voice. See README.md for details."
+        )
     with tempfile.TemporaryDirectory() as tmp,ThreadPoolExecutor(1) as pool:
         dec=pool.submit(decode,video,track,Path(tmp)/'clip.wav')
         import torch

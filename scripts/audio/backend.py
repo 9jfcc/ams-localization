@@ -14,7 +14,7 @@ os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")  # mandatory for audio models 
 os.environ.setdefault("PYTHONIOENCODING", "utf-8")
 warnings.filterwarnings("ignore")
 
-MODELS = r"E:\AI_Models"
+MODELS = os.environ.get("AMS_MODELS_DIR") or r"E:\AI_Models"
 DIAR_CONFIG = os.path.join(MODELS, "pyannote-speaker-diarization-3.1", "config_local.yaml")
 W2V_DIR = os.path.join(MODELS, "wav2vec2-age-gender")
 PYANNOTE_LIBS = os.path.join(MODELS, "pyannote_rocm_libs")
