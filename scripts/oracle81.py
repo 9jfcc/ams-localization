@@ -1,3 +1,4 @@
+# Adapted from 9jfcc/ams-localization 2242a004606b, MIT (see LICENSE-GitHub.txt).
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -19,7 +20,9 @@ and Spanish/Portuguese oracle cross-checks:
 """
 import re
 
-from ams_common import ALEF_RE, INVISIBLE_RE, TAG_RE
+TAG_RE = re.compile(r"<[^>]+>|\{[^}]*\}")
+INVISIBLE_RE = re.compile(r"[ـ​-‏‪-‮⁦-⁩﻿]")
+ALEF_RE = re.compile(r"[آأإٱ]")  # آ أ إ ٱ -> ا
 
 # ------------------------------------------------------------------ Arabic side
 
